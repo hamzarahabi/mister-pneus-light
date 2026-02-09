@@ -1,0 +1,26 @@
+.mp-settings-wrap {
+    max-width: 800px;
+}
+
+.mp-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 12px;
+}
+
+#mp-action-status {
+    font-weight: 600;
+    padding: 4px 8px;
+    border-radius: 3px;
+}
+
+#mp-action-status.mp-success {
+    color: #0a6e0a;
+    background: #e6f4e6;
+}
+
+#mp-action-status.mp-error {
+    color: #8b0000;
+    background: #fce4e4;
+}
