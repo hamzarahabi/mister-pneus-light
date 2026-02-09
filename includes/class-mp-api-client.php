@@ -18,7 +18,7 @@ class MP_API_Client {
 
         $response = wp_remote_get($url, [
             'headers' => self::headers(),
-            'timeout' => 30,
+            'timeout' => 90,
         ]);
 
         return self::handle_response($response);
@@ -42,7 +42,7 @@ class MP_API_Client {
                 'Content-Type' => 'application/json',
             ]),
             'body'    => wp_json_encode($body),
-            'timeout' => 30,
+            'timeout' => 90,
         ]);
 
         return self::handle_response($response);
@@ -54,6 +54,14 @@ class MP_API_Client {
      * @return true|WP_Error
      */
     public static function test_connection() {
+        $base_url = get_option('mp_light_api_url', '');
+        if ( empty($base_url) ) {
+            return new WP_Error('mp_no_url', 'Middleware API URL is not configured.');
+        }
+
+        // Hit /health first to wake the server (Render free tier cold start)
+        wp_remote_get(rtrim($base_url, '/') . '/health', ['timeout' => 90]);
+
         $result = self::get('/api/products', ['limit' => 1]);
         if ( is_wp_error($result) ) {
             return $result;
