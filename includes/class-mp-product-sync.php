@@ -13,7 +13,6 @@ class MP_Product_Sync {
      * @return array|WP_Error  { created: int, updated: int, total: int }
      */
     public static function sync() {
-        $markup   = (float) get_option('mp_light_markup', 30);
         $brands   = get_option('mp_light_brands', '');
         $page     = 1;
         $limit    = 100;
@@ -23,10 +22,6 @@ class MP_Product_Sync {
 
         do {
             $query = ['page' => $page, 'limit' => $limit];
-            if ( ! empty($brands) ) {
-                // API supports one brand at a time; we'll handle multiple brands
-                // by making separate requests per brand.
-            }
 
             $result = self::fetch_page($query, $brands, $page, $limit);
             if ( is_wp_error($result) ) {
@@ -34,6 +29,8 @@ class MP_Product_Sync {
             }
 
             foreach ( $result['products'] as $product_data ) {
+                $brand_code = $product_data['brandCode'] ?? '';
+                $markup = MP_Settings::get_markup_for_brand($brand_code);
                 $counts = self::upsert_product($product_data, $markup);
                 if ( $counts === 'created' ) {
                     $created++;
@@ -100,16 +97,6 @@ class MP_Product_Sync {
         $gross_price = (float) ($data['grossPrice'] ?? 0);
         $sale_price  = round($net_price * (1 + $markup / 100), 2);
 
-        $args = [
-            'name'           => $data['description'] ?? $sku,
-            'regular_price'  => (string) $gross_price,
-            'sale_price'     => (string) $sale_price,
-            'sku'            => $sku,
-            'manage_stock'   => true,
-            'stock_quantity' => (int) ($data['stockQuantity'] ?? 0),
-            'stock_status'   => ( (int) ($data['stockQuantity'] ?? 0) > 0 ) ? 'instock' : 'outofstock',
-        ];
-
         if ( $existing_id ) {
             $product = wc_get_product($existing_id);
             if ( ! $product ) {
@@ -119,9 +106,14 @@ class MP_Product_Sync {
             $product = new WC_Product_Simple();
         }
 
-        $product->set_name($args['name']);
-        $product->set_regular_price($args['regular_price']);
-        $product->set_sale_price($args['sale_price']);
+        $product->set_name($data['description'] ?? $sku);
+
+        // Check for per-product price override
+        $has_override = $existing_id && get_post_meta($existing_id, '_mp_price_override', true) === 'yes';
+        if ( ! $has_override ) {
+            $product->set_regular_price((string) $gross_price);
+            $product->set_sale_price((string) $sale_price);
+        }
         $product->set_sku($args['sku']);
         $product->set_manage_stock($args['manage_stock']);
         $product->set_stock_quantity($args['stock_quantity']);

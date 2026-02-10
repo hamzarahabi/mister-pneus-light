@@ -13,7 +13,6 @@ class MP_Stock_Sync {
      * @return array|WP_Error  { updated: int, total: int }
      */
     public static function sync() {
-        $markup  = (float) get_option('mp_light_markup', 30);
         $brands  = get_option('mp_light_brands', '');
         $page    = 1;
         $limit   = 100;
@@ -67,14 +66,23 @@ class MP_Stock_Sync {
                 }
 
                 $stock_qty   = (int) ($product_data['stockQuantity'] ?? 0);
-                $net_price   = (float) ($product_data['netPrice'] ?? 0);
-                $gross_price = (float) ($product_data['grossPrice'] ?? 0);
-                $sale_price  = round($net_price * (1 + $markup / 100), 2);
 
                 $product->set_stock_quantity($stock_qty);
                 $product->set_stock_status($stock_qty > 0 ? 'instock' : 'outofstock');
-                $product->set_regular_price((string) $gross_price);
-                $product->set_sale_price((string) $sale_price);
+
+                // Only update prices if no per-product override
+                $has_override = get_post_meta($product_id, '_mp_price_override', true) === 'yes';
+                if ( ! $has_override ) {
+                    $brand_code  = $product_data['brandCode'] ?? '';
+                    $markup      = MP_Settings::get_markup_for_brand($brand_code);
+                    $net_price   = (float) ($product_data['netPrice'] ?? 0);
+                    $gross_price = (float) ($product_data['grossPrice'] ?? 0);
+                    $sale_price  = round($net_price * (1 + $markup / 100), 2);
+
+                    $product->set_regular_price((string) $gross_price);
+                    $product->set_sale_price((string) $sale_price);
+                }
+
                 $product->save();
 
                 $updated++;

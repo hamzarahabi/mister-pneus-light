@@ -24,3 +24,22 @@
     color: #8b0000;
     background: #fce4e4;
 }
+
+.mp-brand-markup-table {
+    border-collapse: collapse;
+    margin-bottom: 8px;
+}
+
+.mp-brand-markup-table th {
+    text-align: left;
+    padding: 4px 10px 4px 0;
+    font-weight: 600;
+}
+
+.mp-brand-markup-table td {
+    padding: 3px 10px 3px 0;
+}
+
+.mp-add-brand-row {
+    margin-top: 4px !important;
+}

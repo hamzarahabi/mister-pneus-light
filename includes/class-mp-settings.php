@@ -34,6 +34,10 @@ class MP_Settings {
             'sanitize_callback' => 'absint',
             'default'           => 30,
         ]);
+        register_setting('mp_light_settings', 'mp_light_brand_markups', [
+            'sanitize_callback' => [__CLASS__, 'sanitize_brand_markups'],
+            'default'           => [],
+        ]);
         register_setting('mp_light_settings', 'mp_light_brands', [
             'sanitize_callback' => 'sanitize_text_field',
             'default'           => '',
@@ -51,10 +55,36 @@ class MP_Settings {
             echo '<input type="password" name="mp_light_api_key" value="' . esc_attr($val) . '" class="regular-text" />';
         }, 'mister-pneus-light', 'mp_light_main');
 
-        add_settings_field('mp_light_markup', 'Markup %', function () {
+        add_settings_field('mp_light_markup', 'Default Markup %', function () {
             $val = get_option('mp_light_markup', 30);
             echo '<input type="number" name="mp_light_markup" value="' . esc_attr($val) . '" min="0" max="200" step="1" class="small-text" /> ';
-            echo '<span class="description">Applied on net price. E.g. 30 → net €72.50 becomes €94.25</span>';
+            echo '<span class="description">Default markup on net price. Can be overridden per brand below.</span>';
+        }, 'mister-pneus-light', 'mp_light_main');
+
+        add_settings_field('mp_light_brand_markups', 'Per-Brand Markup %', function () {
+            $markups = get_option('mp_light_brand_markups', []);
+            if ( ! is_array($markups) ) {
+                $markups = [];
+            }
+            $default = get_option('mp_light_markup', 30);
+            echo '<div id="mp-brand-markups">';
+            echo '<table class="mp-brand-markup-table">';
+            echo '<tr><th>Brand Code</th><th>Markup %</th><th></th></tr>';
+            if ( ! empty($markups) ) {
+                $i = 0;
+                foreach ( $markups as $code => $pct ) {
+                    echo '<tr>';
+                    echo '<td><input type="text" name="mp_light_brand_markups[' . $i . '][code]" value="' . esc_attr($code) . '" placeholder="MI" class="small-text" style="width:80px" /></td>';
+                    echo '<td><input type="number" name="mp_light_brand_markups[' . $i . '][markup]" value="' . esc_attr($pct) . '" min="0" max="200" step="1" class="small-text" /></td>';
+                    echo '<td><button type="button" class="button mp-remove-brand-row">×</button></td>';
+                    echo '</tr>';
+                    $i++;
+                }
+            }
+            echo '</table>';
+            echo '<button type="button" class="button mp-add-brand-row">+ Add Brand</button>';
+            echo '<p class="description">Override markup for specific brands. Brands not listed use the default (' . esc_html($default) . '%).</p>';
+            echo '</div>';
         }, 'mister-pneus-light', 'mp_light_main');
 
         add_settings_field('mp_light_brands', 'Brands to sync', function () {
@@ -98,6 +128,26 @@ class MP_Settings {
 
             <script>
             (function(){
+                // Brand markup dynamic rows
+                var table = document.querySelector('.mp-brand-markup-table');
+                var addBtn = document.querySelector('.mp-add-brand-row');
+                if (addBtn && table) {
+                    var rowIdx = table.rows.length - 1; // minus header
+                    addBtn.addEventListener('click', function(){
+                        var tr = document.createElement('tr');
+                        tr.innerHTML = '<td><input type="text" name="mp_light_brand_markups[' + rowIdx + '][code]" placeholder="MI" class="small-text" style="width:80px" /></td>'
+                            + '<td><input type="number" name="mp_light_brand_markups[' + rowIdx + '][markup]" value="30" min="0" max="200" step="1" class="small-text" /></td>'
+                            + '<td><button type="button" class="button mp-remove-brand-row">&times;</button></td>';
+                        table.appendChild(tr);
+                        rowIdx++;
+                    });
+                    table.addEventListener('click', function(e){
+                        if (e.target.classList.contains('mp-remove-brand-row')) {
+                            e.target.closest('tr').remove();
+                        }
+                    });
+                }
+
                 var statusEl = document.getElementById('mp-action-status');
 
                 document.getElementById('mp-test-connection').addEventListener('click', function(){
@@ -131,6 +181,35 @@ class MP_Settings {
             </script>
         </div>
         <?php
+    }
+
+    /**
+     * Sanitize the per-brand markups array from form input.
+     */
+    public static function sanitize_brand_markups( $input ) {
+        $clean = [];
+        if ( ! is_array($input) ) {
+            return $clean;
+        }
+        foreach ( $input as $row ) {
+            $code   = strtoupper(sanitize_text_field($row['code'] ?? ''));
+            $markup = absint($row['markup'] ?? 0);
+            if ( ! empty($code) ) {
+                $clean[$code] = $markup;
+            }
+        }
+        return $clean;
+    }
+
+    /**
+     * Get the effective markup for a given brand code.
+     */
+    public static function get_markup_for_brand( $brand_code ) {
+        $brand_markups = get_option('mp_light_brand_markups', []);
+        if ( is_array($brand_markups) && isset($brand_markups[strtoupper($brand_code)]) ) {
+            return (float) $brand_markups[strtoupper($brand_code)];
+        }
+        return (float) get_option('mp_light_markup', 30);
     }
 
     public static function ajax_test_connection() {
