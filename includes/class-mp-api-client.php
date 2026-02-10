@@ -49,6 +49,56 @@ class MP_API_Client {
     }
 
     /**
+     * Make a PUT request to the middleware API.
+     *
+     * @param string $endpoint  e.g. '/api/settings'
+     * @param array  $body      Request body (will be JSON-encoded).
+     * @return array|WP_Error   Decoded JSON body or WP_Error.
+     */
+    public static function put( $endpoint, $body = [] ) {
+        $url = self::build_url($endpoint);
+        if ( is_wp_error($url) ) {
+            return $url;
+        }
+
+        $response = wp_remote_request($url, [
+            'method'  => 'PUT',
+            'headers' => array_merge(self::headers(), [
+                'Content-Type' => 'application/json',
+            ]),
+            'body'    => wp_json_encode($body),
+            'timeout' => 90,
+        ]);
+
+        return self::handle_response($response);
+    }
+
+    /**
+     * Make a PATCH request to the middleware API.
+     *
+     * @param string $endpoint  e.g. '/api/products/1/price-override'
+     * @param array  $body      Request body (will be JSON-encoded).
+     * @return array|WP_Error   Decoded JSON body or WP_Error.
+     */
+    public static function patch( $endpoint, $body = [] ) {
+        $url = self::build_url($endpoint);
+        if ( is_wp_error($url) ) {
+            return $url;
+        }
+
+        $response = wp_remote_request($url, [
+            'method'  => 'PATCH',
+            'headers' => array_merge(self::headers(), [
+                'Content-Type' => 'application/json',
+            ]),
+            'body'    => wp_json_encode($body),
+            'timeout' => 90,
+        ]);
+
+        return self::handle_response($response);
+    }
+
+    /**
      * Test the connection to the middleware.
      *
      * @return true|WP_Error
