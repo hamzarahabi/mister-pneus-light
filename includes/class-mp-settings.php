@@ -1,10 +1,6 @@
 <?php
 defined('ABSPATH') || exit;
 
-/**
- * Settings page — thin UI that reads/writes to the middleware API.
- * Only mp_light_api_url and mp_light_api_key are stored locally in WordPress.
- */
 class MP_Settings {
 
     public static function init() {
@@ -13,10 +9,6 @@ class MP_Settings {
         add_action('admin_enqueue_scripts', [__CLASS__, 'enqueue_assets']);
         add_action('wp_ajax_mp_test_connection', [__CLASS__, 'ajax_test_connection']);
         add_action('wp_ajax_mp_sync_products', [__CLASS__, 'ajax_sync_products']);
-        add_action('wp_ajax_mp_push_wc_products', [__CLASS__, 'ajax_push_wc_products']);
-        add_action('wp_ajax_mp_push_wc_stock', [__CLASS__, 'ajax_push_wc_stock']);
-        add_action('wp_ajax_mp_save_middleware_settings', [__CLASS__, 'ajax_save_middleware_settings']);
-        add_action('wp_ajax_mp_load_middleware_settings', [__CLASS__, 'ajax_load_middleware_settings']);
     }
 
     public static function add_menu() {
@@ -30,7 +22,6 @@ class MP_Settings {
     }
 
     public static function register_settings() {
-        // Only local connection settings
         register_setting('mp_light_settings', 'mp_light_api_url', [
             'sanitize_callback' => 'esc_url_raw',
             'default'           => '',
@@ -39,18 +30,68 @@ class MP_Settings {
             'sanitize_callback' => 'sanitize_text_field',
             'default'           => '',
         ]);
+        register_setting('mp_light_settings', 'mp_light_markup', [
+            'sanitize_callback' => 'absint',
+            'default'           => 30,
+        ]);
+        register_setting('mp_light_settings', 'mp_light_brand_markups', [
+            'sanitize_callback' => [__CLASS__, 'sanitize_brand_markups'],
+            'default'           => [],
+        ]);
+        register_setting('mp_light_settings', 'mp_light_brands', [
+            'sanitize_callback' => 'sanitize_text_field',
+            'default'           => '',
+        ]);
 
-        add_settings_section('mp_light_connection', 'Middleware Connection', '__return_false', 'mister-pneus-light');
+        add_settings_section('mp_light_main', 'Middleware Connection', '__return_false', 'mister-pneus-light');
 
         add_settings_field('mp_light_api_url', 'API URL', function () {
             $val = get_option('mp_light_api_url', '');
             echo '<input type="url" name="mp_light_api_url" value="' . esc_attr($val) . '" class="regular-text" placeholder="https://intersprint-middleware.onrender.com" />';
-        }, 'mister-pneus-light', 'mp_light_connection');
+        }, 'mister-pneus-light', 'mp_light_main');
 
         add_settings_field('mp_light_api_key', 'API Key', function () {
             $val = get_option('mp_light_api_key', '');
             echo '<input type="password" name="mp_light_api_key" value="' . esc_attr($val) . '" class="regular-text" />';
-        }, 'mister-pneus-light', 'mp_light_connection');
+        }, 'mister-pneus-light', 'mp_light_main');
+
+        add_settings_field('mp_light_markup', 'Default Markup %', function () {
+            $val = get_option('mp_light_markup', 30);
+            echo '<input type="number" name="mp_light_markup" value="' . esc_attr($val) . '" min="0" max="200" step="1" class="small-text" /> ';
+            echo '<span class="description">Default markup on net price. Can be overridden per brand below.</span>';
+        }, 'mister-pneus-light', 'mp_light_main');
+
+        add_settings_field('mp_light_brand_markups', 'Per-Brand Markup %', function () {
+            $markups = get_option('mp_light_brand_markups', []);
+            if ( ! is_array($markups) ) {
+                $markups = [];
+            }
+            $default = get_option('mp_light_markup', 30);
+            echo '<div id="mp-brand-markups">';
+            echo '<table class="mp-brand-markup-table">';
+            echo '<tr><th>Brand Code</th><th>Markup %</th><th></th></tr>';
+            if ( ! empty($markups) ) {
+                $i = 0;
+                foreach ( $markups as $code => $pct ) {
+                    echo '<tr>';
+                    echo '<td><input type="text" name="mp_light_brand_markups[' . $i . '][code]" value="' . esc_attr($code) . '" placeholder="MI" class="small-text" style="width:80px" /></td>';
+                    echo '<td><input type="number" name="mp_light_brand_markups[' . $i . '][markup]" value="' . esc_attr($pct) . '" min="0" max="200" step="1" class="small-text" /></td>';
+                    echo '<td><button type="button" class="button mp-remove-brand-row">×</button></td>';
+                    echo '</tr>';
+                    $i++;
+                }
+            }
+            echo '</table>';
+            echo '<button type="button" class="button mp-add-brand-row">+ Add Brand</button>';
+            echo '<p class="description">Override markup for specific brands. Brands not listed use the default (' . esc_html($default) . '%).</p>';
+            echo '</div>';
+        }, 'mister-pneus-light', 'mp_light_main');
+
+        add_settings_field('mp_light_brands', 'Brands to sync', function () {
+            $val = get_option('mp_light_brands', '');
+            echo '<input type="text" name="mp_light_brands" value="' . esc_attr($val) . '" class="regular-text" placeholder="MI,CO,PI (leave empty for all)" />';
+            echo '<p class="description">Comma-separated brand codes. Leave empty to sync all brands.</p>';
+        }, 'mister-pneus-light', 'mp_light_main');
     }
 
     public static function enqueue_assets( $hook ) {
@@ -58,263 +99,83 @@ class MP_Settings {
             return;
         }
         wp_enqueue_style('mp-admin', MP_LIGHT_PLUGIN_URL . 'assets/admin.css', [], MP_LIGHT_VERSION);
+        wp_enqueue_script('mp-admin', '', [], MP_LIGHT_VERSION, true);
     }
 
     public static function render_page() {
         if ( ! current_user_can('manage_woocommerce') ) {
             return;
         }
-        $nonce = wp_create_nonce('mp_action');
         ?>
         <div class="wrap mp-settings-wrap">
             <h1>MisterPneus Settings</h1>
-
-            <!-- Section 1: Local Connection Settings -->
             <form method="post" action="options.php">
                 <?php
                 settings_fields('mp_light_settings');
                 do_settings_sections('mister-pneus-light');
-                submit_button('Save Connection');
+                submit_button('Save Settings');
                 ?>
             </form>
 
             <hr />
 
-            <!-- Section 2: WooCommerce Credentials (stored in middleware) -->
-            <h2>WooCommerce Credentials</h2>
-            <p class="description">These are saved to the middleware so it can push products directly to your WooCommerce store.</p>
-            <table class="form-table">
-                <tr>
-                    <th>Store URL</th>
-                    <td><input type="url" id="mp-wc-store-url" class="regular-text" placeholder="https://yourstore.com" /></td>
-                </tr>
-                <tr>
-                    <th>Consumer Key</th>
-                    <td><input type="text" id="mp-wc-consumer-key" class="regular-text" placeholder="ck_..." /></td>
-                </tr>
-                <tr>
-                    <th>Consumer Secret</th>
-                    <td><input type="password" id="mp-wc-consumer-secret" class="regular-text" placeholder="cs_..." /></td>
-                </tr>
-            </table>
-
-            <hr />
-
-            <!-- Section 3: Markup Settings (stored in middleware) -->
-            <h2>Markup Settings</h2>
-            <table class="form-table">
-                <tr>
-                    <th>Default Markup %</th>
-                    <td><input type="number" id="mp-default-markup" value="30" min="0" max="200" step="1" class="small-text" /></td>
-                </tr>
-            </table>
-            <h3>Per-Brand Markup Overrides</h3>
-            <table class="mp-brand-markup-table" id="mp-brand-markups-table">
-                <tr><th>Brand Code</th><th>Markup %</th><th></th></tr>
-            </table>
-            <button type="button" class="button" id="mp-add-brand-row">+ Add Brand</button>
-
-            <hr />
-
-            <!-- Section 4: Sync Config (stored in middleware) -->
-            <h2>Sync Configuration</h2>
-            <table class="form-table">
-                <tr>
-                    <th>Auto-push to WooCommerce</th>
-                    <td><label><input type="checkbox" id="mp-auto-push-wc" /> Automatically push products/stock to WooCommerce after Inter-Sprint sync</label></td>
-                </tr>
-            </table>
-
-            <p>
-                <button type="button" id="mp-save-settings" class="button button-primary">Save All Settings to Middleware</button>
-                <span id="mp-settings-status"></span>
-            </p>
-
-            <hr />
-
-            <!-- Section 5: Actions -->
             <h2>Actions</h2>
             <div class="mp-actions">
                 <button type="button" id="mp-test-connection" class="button button-secondary">Test Connection</button>
-                <button type="button" id="mp-sync-products" class="button button-secondary">Sync from Inter-Sprint</button>
-                <button type="button" id="mp-push-wc-products" class="button button-primary">Push Products to WooCommerce</button>
-                <button type="button" id="mp-push-wc-stock" class="button button-secondary">Push Stock to WooCommerce</button>
+                <button type="button" id="mp-sync-products" class="button button-primary">Sync Products Now</button>
                 <span id="mp-action-status"></span>
             </div>
 
             <script>
             (function(){
-                var ajaxUrl = '<?php echo esc_url(admin_url('admin-ajax.php')); ?>';
-                var nonce = '<?php echo esc_js($nonce); ?>';
-                var statusEl = document.getElementById('mp-action-status');
-                var settingsStatusEl = document.getElementById('mp-settings-status');
+                // Brand markup dynamic rows
+                var table = document.querySelector('.mp-brand-markup-table');
+                var addBtn = document.querySelector('.mp-add-brand-row');
+                if (addBtn && table) {
+                    var rowIdx = table.rows.length - 1; // minus header
+                    addBtn.addEventListener('click', function(){
+                        var tr = document.createElement('tr');
+                        tr.innerHTML = '<td><input type="text" name="mp_light_brand_markups[' + rowIdx + '][code]" placeholder="MI" class="small-text" style="width:80px" /></td>'
+                            + '<td><input type="number" name="mp_light_brand_markups[' + rowIdx + '][markup]" value="30" min="0" max="200" step="1" class="small-text" /></td>'
+                            + '<td><button type="button" class="button mp-remove-brand-row">&times;</button></td>';
+                        table.appendChild(tr);
+                        rowIdx++;
+                    });
+                    table.addEventListener('click', function(e){
+                        if (e.target.classList.contains('mp-remove-brand-row')) {
+                            e.target.closest('tr').remove();
+                        }
+                    });
+                }
 
-                function apiCall(action, btn, callback) {
-                    if (btn) btn.disabled = true;
-                    statusEl.textContent = 'Working…';
-                    statusEl.className = '';
-                    fetch(ajaxUrl + '?action=' + action + '&_wpnonce=' + nonce)
+                var statusEl = document.getElementById('mp-action-status');
+
+                document.getElementById('mp-test-connection').addEventListener('click', function(){
+                    statusEl.textContent = 'Testing…';
+                    fetch(ajaxurl + '?action=mp_test_connection&_wpnonce=<?php echo wp_create_nonce('mp_action'); ?>')
                         .then(function(r){ return r.json(); })
                         .then(function(d){
-                            if (btn) btn.disabled = false;
-                            callback(d);
+                            statusEl.textContent = d.success ? '✓ Connected!' : '✗ ' + (d.data || 'Connection failed');
+                            statusEl.className = d.success ? 'mp-success' : 'mp-error';
                         })
-                        .catch(function(){
-                            if (btn) btn.disabled = false;
-                            statusEl.textContent = '✗ Request failed';
-                            statusEl.className = 'mp-error';
-                        });
-                }
-
-                // Load settings from middleware on page load
-                fetch(ajaxUrl + '?action=mp_load_middleware_settings&_wpnonce=' + nonce)
-                    .then(function(r){ return r.json(); })
-                    .then(function(d){
-                        if (!d.success || !d.data) return;
-                        var s = d.data;
-                        if (s.wc_credentials) {
-                            document.getElementById('mp-wc-store-url').value = s.wc_credentials.store_url || '';
-                            document.getElementById('mp-wc-consumer-key').value = s.wc_credentials.consumer_key || '';
-                            document.getElementById('mp-wc-consumer-secret').value = s.wc_credentials.consumer_secret || '';
-                        }
-                        if (s.default_markup) {
-                            document.getElementById('mp-default-markup').value = s.default_markup.percent || 30;
-                        }
-                        if (s.sync_config && s.sync_config.auto_push_wc) {
-                            document.getElementById('mp-auto-push-wc').checked = true;
-                        }
-                        if (s.brand_markups && typeof s.brand_markups === 'object') {
-                            var table = document.getElementById('mp-brand-markups-table');
-                            Object.keys(s.brand_markups).forEach(function(code){
-                                addBrandRow(table, code, s.brand_markups[code]);
-                            });
-                        }
-                    })
-                    .catch(function(){});
-
-                // Brand markup dynamic rows
-                var brandRowIdx = 0;
-                function addBrandRow(table, code, markup) {
-                    var tr = document.createElement('tr');
-                    tr.innerHTML = '<td><input type="text" class="mp-brand-code small-text" style="width:80px" value="' + (code||'') + '" placeholder="MI" /></td>'
-                        + '<td><input type="number" class="mp-brand-markup small-text" value="' + (markup||30) + '" min="0" max="200" step="1" /></td>'
-                        + '<td><button type="button" class="button mp-remove-brand-row">&times;</button></td>';
-                    table.appendChild(tr);
-                    brandRowIdx++;
-                }
-
-                document.getElementById('mp-add-brand-row').addEventListener('click', function(){
-                    addBrandRow(document.getElementById('mp-brand-markups-table'), '', 30);
-                });
-
-                document.getElementById('mp-brand-markups-table').addEventListener('click', function(e){
-                    if (e.target.classList.contains('mp-remove-brand-row')) {
-                        e.target.closest('tr').remove();
-                    }
-                });
-
-                // Save all settings to middleware
-                document.getElementById('mp-save-settings').addEventListener('click', function(){
-                    var btn = this;
-                    btn.disabled = true;
-                    settingsStatusEl.textContent = 'Saving…';
-                    settingsStatusEl.className = '';
-
-                    var brandMarkups = {};
-                    document.querySelectorAll('#mp-brand-markups-table tr').forEach(function(tr){
-                        var codeInput = tr.querySelector('.mp-brand-code');
-                        var markupInput = tr.querySelector('.mp-brand-markup');
-                        if (codeInput && markupInput && codeInput.value.trim()) {
-                            brandMarkups[codeInput.value.trim().toUpperCase()] = parseInt(markupInput.value) || 0;
-                        }
-                    });
-
-                    var payload = {
-                        wc_credentials: {
-                            store_url: document.getElementById('mp-wc-store-url').value,
-                            consumer_key: document.getElementById('mp-wc-consumer-key').value,
-                            consumer_secret: document.getElementById('mp-wc-consumer-secret').value
-                        },
-                        default_markup: {
-                            percent: parseInt(document.getElementById('mp-default-markup').value) || 30
-                        },
-                        brand_markups: brandMarkups,
-                        sync_config: {
-                            auto_push_wc: document.getElementById('mp-auto-push-wc').checked
-                        }
-                    };
-
-                    fetch(ajaxUrl, {
-                        method: 'POST',
-                        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-                        body: 'action=mp_save_middleware_settings&_wpnonce=' + nonce + '&payload=' + encodeURIComponent(JSON.stringify(payload))
-                    })
-                    .then(function(r){ return r.json(); })
-                    .then(function(d){
-                        btn.disabled = false;
-                        if (d.success) {
-                            settingsStatusEl.textContent = '✓ Settings saved to middleware';
-                            settingsStatusEl.className = 'mp-success';
-                        } else {
-                            settingsStatusEl.textContent = '✗ ' + (d.data || 'Save failed');
-                            settingsStatusEl.className = 'mp-error';
-                        }
-                    })
-                    .catch(function(){
-                        btn.disabled = false;
-                        settingsStatusEl.textContent = '✗ Request failed';
-                        settingsStatusEl.className = 'mp-error';
-                    });
-                });
-
-                // Action buttons
-                document.getElementById('mp-test-connection').addEventListener('click', function(){
-                    apiCall('mp_test_connection', this, function(d){
-                        statusEl.textContent = d.success ? '✓ Connected!' : '✗ ' + (d.data || 'Connection failed');
-                        statusEl.className = d.success ? 'mp-success' : 'mp-error';
-                    });
+                        .catch(function(){ statusEl.textContent = '✗ Request failed'; statusEl.className = 'mp-error'; });
                 });
 
                 document.getElementById('mp-sync-products').addEventListener('click', function(){
-                    statusEl.textContent = 'Syncing from Inter-Sprint… this may take a minute.';
-                    apiCall('mp_sync_products', this, function(d){
-                        if (d.success) {
-                            var r = d.data;
-                            statusEl.textContent = '✓ Synced! Processed: ' + (r.processed||0) + ', Failed: ' + (r.failed||0);
-                            statusEl.className = 'mp-success';
-                        } else {
-                            statusEl.textContent = '✗ ' + (d.data || 'Sync failed');
-                            statusEl.className = 'mp-error';
-                        }
-                    });
-                });
-
-                document.getElementById('mp-push-wc-products').addEventListener('click', function(){
-                    statusEl.textContent = 'Pushing products to WooCommerce…';
-                    apiCall('mp_push_wc_products', this, function(d){
-                        if (d.success) {
-                            var r = d.data;
-                            statusEl.textContent = '✓ Pushed! Created: ' + (r.created||0) + ', Updated: ' + (r.updated||0) + ', Failed: ' + (r.failed||0);
-                            statusEl.className = 'mp-success';
-                        } else {
-                            statusEl.textContent = '✗ ' + (d.data || 'Push failed');
-                            statusEl.className = 'mp-error';
-                        }
-                    });
-                });
-
-                document.getElementById('mp-push-wc-stock').addEventListener('click', function(){
-                    statusEl.textContent = 'Pushing stock to WooCommerce…';
-                    apiCall('mp_push_wc_stock', this, function(d){
-                        if (d.success) {
-                            var r = d.data;
-                            statusEl.textContent = '✓ Stock pushed! Updated: ' + (r.updated||0) + ', Failed: ' + (r.failed||0);
-                            statusEl.className = 'mp-success';
-                        } else {
-                            statusEl.textContent = '✗ ' + (d.data || 'Stock push failed');
-                            statusEl.className = 'mp-error';
-                        }
-                    });
+                    statusEl.textContent = 'Syncing products… this may take a minute.';
+                    statusEl.className = '';
+                    fetch(ajaxurl + '?action=mp_sync_products&_wpnonce=<?php echo wp_create_nonce('mp_action'); ?>')
+                        .then(function(r){ return r.json(); })
+                        .then(function(d){
+                            if(d.success){
+                                statusEl.textContent = '✓ Synced! Created: ' + d.data.created + ', Updated: ' + d.data.updated + ', Total: ' + d.data.total;
+                                statusEl.className = 'mp-success';
+                            } else {
+                                statusEl.textContent = '✗ ' + (d.data || 'Sync failed');
+                                statusEl.className = 'mp-error';
+                            }
+                        })
+                        .catch(function(){ statusEl.textContent = '✗ Request failed'; statusEl.className = 'mp-error'; });
                 });
             })();
             </script>
@@ -322,7 +183,34 @@ class MP_Settings {
         <?php
     }
 
-    // --- AJAX handlers ---
+    /**
+     * Sanitize the per-brand markups array from form input.
+     */
+    public static function sanitize_brand_markups( $input ) {
+        $clean = [];
+        if ( ! is_array($input) ) {
+            return $clean;
+        }
+        foreach ( $input as $row ) {
+            $code   = strtoupper(sanitize_text_field($row['code'] ?? ''));
+            $markup = absint($row['markup'] ?? 0);
+            if ( ! empty($code) ) {
+                $clean[$code] = $markup;
+            }
+        }
+        return $clean;
+    }
+
+    /**
+     * Get the effective markup for a given brand code.
+     */
+    public static function get_markup_for_brand( $brand_code ) {
+        $brand_markups = get_option('mp_light_brand_markups', []);
+        if ( is_array($brand_markups) && isset($brand_markups[strtoupper($brand_code)]) ) {
+            return (float) $brand_markups[strtoupper($brand_code)];
+        }
+        return (float) get_option('mp_light_markup', 30);
+    }
 
     public static function ajax_test_connection() {
         check_ajax_referer('mp_action');
@@ -343,64 +231,7 @@ class MP_Settings {
             wp_send_json_error('Unauthorized', 403);
         }
 
-        $result = MP_API_Client::post('/api/sync/products');
-        if ( is_wp_error($result) ) {
-            wp_send_json_error($result->get_error_message());
-        }
-        wp_send_json_success($result);
-    }
-
-    public static function ajax_push_wc_products() {
-        check_ajax_referer('mp_action');
-        if ( ! current_user_can('manage_woocommerce') ) {
-            wp_send_json_error('Unauthorized', 403);
-        }
-
-        $result = MP_API_Client::post('/api/woocommerce/push-products');
-        if ( is_wp_error($result) ) {
-            wp_send_json_error($result->get_error_message());
-        }
-        wp_send_json_success($result);
-    }
-
-    public static function ajax_push_wc_stock() {
-        check_ajax_referer('mp_action');
-        if ( ! current_user_can('manage_woocommerce') ) {
-            wp_send_json_error('Unauthorized', 403);
-        }
-
-        $result = MP_API_Client::post('/api/woocommerce/push-stock');
-        if ( is_wp_error($result) ) {
-            wp_send_json_error($result->get_error_message());
-        }
-        wp_send_json_success($result);
-    }
-
-    public static function ajax_save_middleware_settings() {
-        check_ajax_referer('mp_action');
-        if ( ! current_user_can('manage_woocommerce') ) {
-            wp_send_json_error('Unauthorized', 403);
-        }
-
-        $payload = json_decode(stripslashes($_POST['payload'] ?? '{}'), true);
-        if ( empty($payload) ) {
-            wp_send_json_error('No settings provided');
-        }
-
-        $result = MP_API_Client::put('/api/settings', $payload);
-        if ( is_wp_error($result) ) {
-            wp_send_json_error($result->get_error_message());
-        }
-        wp_send_json_success($result);
-    }
-
-    public static function ajax_load_middleware_settings() {
-        check_ajax_referer('mp_action');
-        if ( ! current_user_can('manage_woocommerce') ) {
-            wp_send_json_error('Unauthorized', 403);
-        }
-
-        $result = MP_API_Client::get('/api/settings');
+        $result = MP_Product_Sync::sync();
         if ( is_wp_error($result) ) {
             wp_send_json_error($result->get_error_message());
         }
